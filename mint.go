@@ -24,21 +24,23 @@ type Mint struct {
 
 // NewMint creates a Mint
 // iss is the name of this site, apps use it to look up the public key
-// privatePem is a PKCS#8 "PRIVATE KEY" PEM block: Ed25519, and RSA of 2048 bits and up, are supported
+// alg states the signing method of this site, one of the Alg constants, apps state the same one in Trust
+// privatePem is a PKCS#8 "PRIVATE KEY" PEM block, the key must match alg
 // lifetime is how long each pass lasts, 5 minutes is a sound choice: a signed pass cannot be taken back before it expires
 //
 // NewMint 创建 Mint
 // iss 是这个站点的名字，应用靠它找到对应的公钥
-// privatePem 是 PKCS#8 格式的 "PRIVATE KEY" PEM，用 Ed25519，或 2048 位以上的 RSA
+// alg 写明这个站点用哪种签名算法，AlgEdDSA 或 AlgRS256，应用在 Trust 里写同一种
+// privatePem 是 PKCS#8 格式的 "PRIVATE KEY" PEM，密钥必须跟 alg 对得上
 // lifetime 是每张通行证的有效时长，建议 5 分钟：签出去的通行证在到期前收不回来
-func NewMint(iss string, privatePem []byte, lifetime time.Duration) (*Mint, error) {
+func NewMint(iss string, alg Alg, privatePem []byte, lifetime time.Duration) (*Mint, error) {
 	if strings.TrimSpace(iss) == "" {
 		return nil, errors.New("iss is blank")
 	}
 	if lifetime < time.Second {
 		return nil, errors.Errorf("lifetime %s is less than one second", lifetime)
 	}
-	signing, method, err := parsePrivatePem(privatePem)
+	signing, method, err := parsePrivatePem(alg, privatePem)
 	if err != nil {
 		return nil, errors.WithMessage(err, "parse private pem is wrong")
 	}

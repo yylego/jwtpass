@@ -62,7 +62,7 @@ import (
 
 func main() {
 	// The site that owns the accounts: holds the private key, signs a pass once the account has signed in
-	mint := rese.P1(jwtpass.NewMint("demo-site", newPrivatePem(), 5*time.Minute))
+	mint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newPrivatePem(), 5*time.Minute))
 	signed := rese.P1(mint.Sign("demo-app", jwtpass.Account{
 		ID:   "1001",
 		Name: "alice",
@@ -71,6 +71,7 @@ func main() {
 	// The app: holds the public key alone, lets requests with a sound pass through
 	gate := rese.P1(jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss:       "demo-site",
+		Alg:       jwtpass.AlgEdDSA,
 		PublicPem: rese.A1(mint.PublicPem()),
 	}))
 	app := httptest.NewServer(gate.Validate(jwtpass.Reject401)(http.HandlerFunc(greet)))
@@ -124,11 +125,11 @@ openssl genpkey -algorithm ed25519 -out private.pem
 openssl pkey -in private.pem -pubout -out public.pem
 ```
 
-The site keeps `private.pem`. The apps get `public.pem`. RSA keys of 2048 bits and up are supported too.
+The site keeps `private.pem`. The apps get `public.pem`. Each file must contain a single PEM block: `PRIVATE KEY` (PKCS#8) and `PUBLIC KEY` (PKIX), as the commands above produce. These are Ed25519 keys, stated as `AlgEdDSA`. RSA keys of 2048 bits and up are supported too, stated as `AlgRS256`. Each site uses just one of the two, and states it in both `NewMint` and `Trust`: a key that does not match is reported at startup.
 
 ## Validation Rules
 
-- The pass is signed with a key that belongs to the site named in it, using the one signing method that goes with that key
+- The pass is signed with a key that belongs to the site named in it, using the signing method stated in `Trust`
 - The pass is made out to this app, one made out to a different app is rejected
 - The pass has an expiration and has not expired, with 30 seconds of tolerance on clock differences
 - The pass names an account
@@ -137,10 +138,11 @@ The site keeps `private.pem`. The apps get `public.pem`. RSA keys of 2048 bits a
 
 - **Telling accounts apart**: two sites can each have an account `1001`. Save `pass.UniqueID()` in the app's database, not `pass.Account.ID` alone.
 - **Lifetime**: a signed pass cannot be taken back before it expires. Keep it short, such as 5 minutes, and have the web page request a new one from the site ahead of `ExpiresAt`.
-- **Replacing keys**: list the site twice in `NewGate`, once with each public key, then switch the private key on the site. Drop the old one when its passes have expired.
+- **Guests**: an app open to guests can use `gate.CheckRequest(req)` in place of the middleware. `jwtpass.ErrNoToken` means a guest is visiting. `NewGate` accepts an app with no trusted sites too: guests come in, and no pass is accepted.
+- **Replacing keys**: list the site twice in `NewGate`, once with each public key and the same `Alg`, then switch the private key on the site. Drop the old one when its passes have expired.
 - **Kratos**: hand the middleware to `http.Filter(gate.Validate(jwtpass.Reject401))`. It covers each route of that HTTP service.
 - **CORS**: browsers send preflight requests with no `Authorization`. Put the CORS middleware outside `gate.Validate`, otherwise preflight requests get 401.
-- **WebSocket**: browsers cannot set `Authorization` on a WebSocket. Send the token in the first message and hand it to `gate.Check(token)`.
+- **WebSocket**: browsers cannot set `Authorization` on a WebSocket. Send the token in the first message and hand it to `gate.Check(token)`. While the connection is open, check `pass.HasExpired()` and close it once the pass has expired: it has the same clock tolerance as `gate.Check`.
 - **Out of scope**: sign-in, passwords and permissions belong to the site and the apps.
 
 <!-- TEMPLATE (EN) BEGIN: STANDARD PROJECT FOOTER -->

@@ -12,9 +12,10 @@ import (
 )
 
 func TestGate_Validate(t *testing.T) {
-	mint := rese.P1(jwtpass.NewMint("demo-site", newEd25519Pem(), 5*time.Minute))
+	mint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newEd25519Pem(), 5*time.Minute))
 	gate := rese.P1(jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss:       "demo-site",
+		Alg:       jwtpass.AlgEdDSA,
 		PublicPem: rese.A1(mint.PublicPem()),
 	}))
 	validated := gate.Validate(jwtpass.Reject401)(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -62,7 +62,7 @@ import (
 
 func main() {
 	// 拥有账号的站点：保管私钥，账号登录以后签发通行证
-	mint := rese.P1(jwtpass.NewMint("demo-site", newPrivatePem(), 5*time.Minute))
+	mint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newPrivatePem(), 5*time.Minute))
 	signed := rese.P1(mint.Sign("demo-app", jwtpass.Account{
 		ID:   "1001",
 		Name: "alice",
@@ -71,6 +71,7 @@ func main() {
 	// 应用：只有公钥，放行带着有效通行证的请求
 	gate := rese.P1(jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss:       "demo-site",
+		Alg:       jwtpass.AlgEdDSA,
 		PublicPem: rese.A1(mint.PublicPem()),
 	}))
 	app := httptest.NewServer(gate.Validate(jwtpass.Reject401)(http.HandlerFunc(greet)))
@@ -124,11 +125,11 @@ openssl genpkey -algorithm ed25519 -out private.pem
 openssl pkey -in private.pem -pubout -out public.pem
 ```
 
-站点保管 `private.pem`，各个应用拿 `public.pem`。2048 位以上的 RSA 密钥同样可用。
+站点保管 `private.pem`，各个应用拿 `public.pem`。每个文件只能有一个 PEM 块，分别是 `PRIVATE KEY`（PKCS#8）和 `PUBLIC KEY`（PKIX），上面的命令生成的就是这种。这是 Ed25519 密钥，写作 `AlgEdDSA`。2048 位以上的 RSA 密钥同样可用，写作 `AlgRS256`。每个站点只用其中一种，在 `NewMint` 和 `Trust` 里都要写明，密钥对不上时启动就报错。
 
 ## 核验内容
 
-- 签名所用的密钥属于通行证里写的那个站点，并且用的是跟这把密钥配套的唯一签名算法
+- 签名所用的密钥属于通行证里写的那个站点，并且用的是 `Trust` 里写明的签名算法
 - 通行证是签给这个应用的，签给别的应用的不放行
 - 通行证写有到期时刻并且没有过期，容许 30 秒的时钟误差
 - 通行证写有账号
@@ -137,10 +138,11 @@ openssl pkey -in private.pem -pubout -out public.pem
 
 - **区分账号**：两个站点可能各有一个账号 `1001`。应用的数据库里存 `pass.UniqueID()`，不要单存 `pass.Account.ID`。
 - **有效时长**：签出去的通行证在到期前收不回来。时长要短，例如 5 分钟，由网页赶在 `ExpiresAt` 到来前向站点换一张新的。
-- **更换密钥**：在 `NewGate` 里把同一个站点列两次，新旧公钥各一次，再更换站点上的私钥。旧通行证全部到期后去掉旧公钥。
+- **游客访问**：对游客开放的应用可以不用中间件，改用 `gate.CheckRequest(req)`，返回 `jwtpass.ErrNoToken` 表示来的是游客。`NewGate` 也可以一个站点都不写：游客照常访问，任何通行证都不放行。
+- **更换密钥**：在 `NewGate` 里把同一个站点列两次，新旧公钥各一次，`Alg` 保持一样，再更换站点上的私钥。旧通行证全部到期后去掉旧公钥。
 - **Kratos**：把中间件交给 `http.Filter(gate.Validate(jwtpass.Reject401))`，它对这个 HTTP 服务的每条路由都生效。
 - **CORS**：浏览器发的预检请求不带 `Authorization`。CORS 中间件要套在 `gate.Validate` 外面，否则预检请求会得到 401。
-- **WebSocket**：浏览器不能给 WebSocket 设置 `Authorization`。把令牌放在第一条消息里发送，再交给 `gate.Check(token)`。
+- **WebSocket**：浏览器不能给 WebSocket 设置 `Authorization`。把令牌放在第一条消息里发送，再交给 `gate.Check(token)`。连接期间用 `pass.HasExpired()` 检查，到期就断开：它容许的时钟误差跟 `gate.Check` 一致。
 - **职责范围**：登录、密码和权限仍由站点和各个应用负责。
 
 <!-- TEMPLATE (ZH) BEGIN: STANDARD PROJECT FOOTER -->

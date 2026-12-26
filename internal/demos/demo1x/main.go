@@ -17,7 +17,7 @@ import (
 
 func main() {
 	// The site that owns the accounts: holds the private key, signs a pass once the account has signed in
-	mint := rese.P1(jwtpass.NewMint("demo-site", newPrivatePem(), 5*time.Minute))
+	mint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newPrivatePem(), 5*time.Minute))
 	signed := rese.P1(mint.Sign("demo-app", jwtpass.Account{
 		ID:   "1001",
 		Name: "alice",
@@ -26,6 +26,7 @@ func main() {
 	// The app: holds the public key alone, lets requests with a sound pass through
 	gate := rese.P1(jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss:       "demo-site",
+		Alg:       jwtpass.AlgEdDSA,
 		PublicPem: rese.A1(mint.PublicPem()),
 	}))
 	app := httptest.NewServer(gate.Validate(jwtpass.Reject401)(http.HandlerFunc(greet)))

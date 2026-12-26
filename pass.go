@@ -49,6 +49,15 @@ func (p *Pass) UniqueID() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// HasExpired reports if the pass has expired, with the same tolerance on clock differences as Gate.Check
+// Use it on connections that outlive one request, such as WebSocket: comparing ExpiresAt with the clock has no tolerance, so it can drop a pass that Check has just accepted
+//
+// HasExpired 判断通行证是否已经到期，容许的时钟误差跟 Gate.Check 一致
+// 用在 WebSocket 这类比单次请求更久的连接上：直接拿 ExpiresAt 比时间没有容许误差，会把 Check 刚放行的通行证当成到期
+func (p *Pass) HasExpired() bool {
+	return !time.Now().Before(p.ExpiresAt.Add(clockSkew))
+}
+
 // passClaims is the JWT payload that both Mint and Gate use
 // passClaims 是 Mint 和 Gate 共用的 JWT 内容
 type passClaims struct {

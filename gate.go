@@ -17,6 +17,7 @@ const clockSkew = 30 * time.Second
 // Trust 写明应用接受哪个站点签发的通行证，以及核验用的公钥
 type Trust struct {
 	Iss       string // Name of the issuing site, the same as the iss given to NewMint // 签发站点的名字，跟传给 NewMint 的 iss 一致
+	Alg       Alg    // Signing method of that site, the same as the alg given to NewMint // 该站点的签名算法，跟传给 NewMint 的 alg 一致
 	PublicPem []byte // PKIX "PUBLIC KEY" PEM block, see Mint.PublicPem // PKIX 格式的 "PUBLIC KEY" PEM，见 Mint.PublicPem
 }
 
@@ -27,59 +28,66 @@ type Trust struct {
 // 可以在多个协程里同时使用
 type Gate struct {
 	jwtParse *jwt.Parser
-	keySets  map[keySetName][]jwt.VerificationKey
+	sites    map[string]*siteKeys
 }
 
-// keySetName ties each key to one site and one signing method, so a token cannot choose a method the key was not made to use
-// keySetName 把每把公钥绑定到一个站点和一种签名算法，令牌不能自己挑一种这把公钥不该用的算法
-type keySetName struct {
-	iss string
-	alg string
+// siteKeys holds the one signing method of a site and its public keys, so a token cannot choose a method on its own
+// siteKeys 是一个站点唯一的签名算法和它的公钥，令牌不能自己挑算法
+type siteKeys struct {
+	alg  Alg
+	keys []jwt.VerificationKey
 }
 
 // NewGate creates a Gate, aud is the name of this app, the same as the aud given to Mint.Sign
+// With no trusts the Gate rejects each pass, so an app open to guests can start before a site is connected
+// Different sites can use different signing methods, while each site uses just one
 // To replace a key with no downtime, list the site twice, once with each key, and drop the old one when its passes have expired
 //
 // NewGate 创建 Gate，aud 是这个应用的名字，跟传给 Mint.Sign 的 aud 一致
+// 一个站点都不写时，任何通行证都不放行，对游客开放的应用在接入站点之前就能启动
+// 不同站点可以用不同的签名算法，同一个站点只用一种
 // 要不停机更换密钥，就把同一个站点列两次，新旧公钥各一次，等旧通行证全部到期再去掉旧的
 func NewGate(aud string, trusts ...Trust) (*Gate, error) {
 	if strings.TrimSpace(aud) == "" {
 		return nil, errors.New("aud is blank")
 	}
-	if len(trusts) == 0 {
-		return nil, errors.New("no trusts given, need at least one")
-	}
-	keySets := make(map[keySetName][]jwt.VerificationKey)
+	sites := make(map[string]*siteKeys)
 	for _, trust := range trusts {
 		if strings.TrimSpace(trust.Iss) == "" {
 			return nil, errors.New("iss is blank")
 		}
-		public, method, err := parsePublicPem(trust.PublicPem)
+		public, err := parsePublicPem(trust.Alg, trust.PublicPem)
 		if err != nil {
 			return nil, errors.WithMessagef(err, "parse public pem of iss %q is wrong", trust.Iss)
 		}
-		name := keySetName{
-			iss: trust.Iss,
-			alg: method.Alg(),
+		site, ok := sites[trust.Iss]
+		if !ok {
+			site = &siteKeys{
+				alg: trust.Alg,
+			}
+			sites[trust.Iss] = site
 		}
-		for _, known := range keySets[name] {
+		if site.alg != trust.Alg {
+			return nil, errors.Errorf("iss %q states both %s and %s, a site uses just one", trust.Iss, site.alg, trust.Alg)
+		}
+		for _, known := range site.keys {
 			// Both ed25519.PublicKey and *rsa.PublicKey have this method
 			// ed25519.PublicKey 和 *rsa.PublicKey 都有这个方法
 			if known.(interface{ Equal(x crypto.PublicKey) bool }).Equal(public) {
 				return nil, errors.Errorf("iss %q has the same public key twice", trust.Iss)
 			}
 		}
-		keySets[name] = append(keySets[name], public)
+		site.keys = append(site.keys, public)
 	}
 	return &Gate{
 		jwtParse: jwt.NewParser(
-			jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg(), jwt.SigningMethodRS256.Alg()}),
+			jwt.WithValidMethods([]string{string(AlgEdDSA), string(AlgRS256)}),
 			jwt.WithAudience(aud),
 			jwt.WithExpirationRequired(),
 			jwt.WithIssuedAt(),
 			jwt.WithLeeway(clockSkew),
 		),
-		keySets: keySets,
+		sites: sites,
 	}, nil
 }
 
@@ -93,15 +101,15 @@ func (g *Gate) Check(token string) (*Pass, error) {
 	if _, err := g.jwtParse.ParseWithClaims(token, claims, func(parsed *jwt.Token) (any, error) {
 		// The iss is not proven yet, it just picks the keys here, the signature check comes next
 		// 这时 iss 还没有得到证实，只用来挑选公钥，接着才验签
-		keys, ok := g.keySets[keySetName{
-			iss: claims.Issuer,
-			alg: parsed.Method.Alg(),
-		}]
+		site, ok := g.sites[claims.Issuer]
 		if !ok {
-			return nil, errors.Errorf("no trusted key matches iss %q with method %s", claims.Issuer, parsed.Method.Alg())
+			return nil, errors.Errorf("iss %q is not trusted", claims.Issuer)
+		}
+		if parsed.Method.Alg() != string(site.alg) {
+			return nil, errors.Errorf("iss %q uses %s, the token is signed with %s", claims.Issuer, site.alg, parsed.Method.Alg())
 		}
 		return jwt.VerificationKeySet{
-			Keys: keys,
+			Keys: site.keys,
 		}, nil
 	}); err != nil {
 		return nil, errors.WithMessage(err, "check pass is wrong")

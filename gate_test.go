@@ -29,9 +29,10 @@ func formatPrivatePem(private crypto.PrivateKey) []byte {
 }
 
 func TestGate_Check(t *testing.T) {
-	mint := rese.P1(jwtpass.NewMint("demo-site", newEd25519Pem(), 5*time.Minute))
+	mint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newEd25519Pem(), 5*time.Minute))
 	gate := rese.P1(jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss:       "demo-site",
+		Alg:       jwtpass.AlgEdDSA,
 		PublicPem: rese.A1(mint.PublicPem()),
 	}))
 
@@ -68,7 +69,7 @@ func TestGate_Check(t *testing.T) {
 	// A site that is not in the trust list is rejected
 	// 不在信任名单里的站点不放行
 	t.Run("case-3", func(t *testing.T) {
-		unknown := rese.P1(jwtpass.NewMint("unknown-site", newEd25519Pem(), 5*time.Minute))
+		unknown := rese.P1(jwtpass.NewMint("unknown-site", jwtpass.AlgEdDSA, newEd25519Pem(), 5*time.Minute))
 		signed, err := unknown.Sign("demo-app", jwtpass.Account{
 			ID:   "1001",
 			Name: "alice",
@@ -82,7 +83,7 @@ func TestGate_Check(t *testing.T) {
 	// Using the name of a trusted site with a different key is rejected
 	// 冒用受信任站点的名字、但用的是另一把密钥，不放行
 	t.Run("case-4", func(t *testing.T) {
-		faked := rese.P1(jwtpass.NewMint("demo-site", newEd25519Pem(), 5*time.Minute))
+		faked := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newEd25519Pem(), 5*time.Minute))
 		signed, err := faked.Sign("demo-app", jwtpass.Account{
 			ID:   "1001",
 			Name: "alice",
@@ -101,6 +102,7 @@ func TestGate_Check_Expired(t *testing.T) {
 	require.NoError(t, err)
 	gate, err := jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss: "demo-site",
+		Alg: jwtpass.AlgEdDSA,
 		PublicPem: pem.EncodeToMemory(&pem.Block{
 			Type:  "PUBLIC KEY",
 			Bytes: rese.A1(x509.MarshalPKIXPublicKey(public)),
@@ -123,16 +125,18 @@ func TestGate_Check_Expired(t *testing.T) {
 // While a key is being replaced, passes signed with the old one and the new one are both accepted
 // 更换密钥期间，新旧两把密钥签的通行证都放行
 func TestNewGate_ReplaceKey(t *testing.T) {
-	oldMint := rese.P1(jwtpass.NewMint("demo-site", newEd25519Pem(), 5*time.Minute))
-	newMint := rese.P1(jwtpass.NewMint("demo-site", newEd25519Pem(), 5*time.Minute))
+	oldMint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newEd25519Pem(), 5*time.Minute))
+	newMint := rese.P1(jwtpass.NewMint("demo-site", jwtpass.AlgEdDSA, newEd25519Pem(), 5*time.Minute))
 	gate, err := jwtpass.NewGate(
 		"demo-app",
 		jwtpass.Trust{
 			Iss:       "demo-site",
+			Alg:       jwtpass.AlgEdDSA,
 			PublicPem: rese.A1(oldMint.PublicPem()),
 		},
 		jwtpass.Trust{
 			Iss:       "demo-site",
+			Alg:       jwtpass.AlgEdDSA,
 			PublicPem: rese.A1(newMint.PublicPem()),
 		},
 	)
@@ -160,10 +164,11 @@ func TestNewGate_ReplaceKey(t *testing.T) {
 }
 
 func TestNewMint_RSA(t *testing.T) {
-	mint, err := jwtpass.NewMint("demo-site", formatPrivatePem(rese.P1(rsa.GenerateKey(rand.Reader, 2048))), 5*time.Minute)
+	mint, err := jwtpass.NewMint("demo-site", jwtpass.AlgRS256, formatPrivatePem(rese.P1(rsa.GenerateKey(rand.Reader, 2048))), 5*time.Minute)
 	require.NoError(t, err)
 	gate, err := jwtpass.NewGate("demo-app", jwtpass.Trust{
 		Iss:       "demo-site",
+		Alg:       jwtpass.AlgRS256,
 		PublicPem: rese.A1(mint.PublicPem()),
 	})
 	require.NoError(t, err)
