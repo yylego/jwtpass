@@ -29,8 +29,8 @@ type Mint struct {
 // lifetime is how long each pass lasts, 5 minutes is a sound choice: a signed pass cannot be taken back before it expires
 //
 // NewMint 创建 Mint
-// iss 是这个站点的名字，应用靠它找到对应的公钥
-// alg 写明这个站点用哪种签名算法，AlgEdDSA 或 AlgRS256，应用在 Trust 里写同一种
+// iss 是这个站点的名字，各个应用靠它找到对应的公钥
+// alg 写明这个站点用哪种签名算法，AlgEdDSA 或 AlgRS256，各个应用在 Trust 里写同一种
 // privatePem 是 PKCS#8 格式的 "PRIVATE KEY" PEM，密钥必须跟 alg 对得上
 // lifetime 是每张通行证的有效时长，建议 5 分钟：签出去的通行证在到期前收不回来
 func NewMint(iss string, alg Alg, privatePem []byte, lifetime time.Duration) (*Mint, error) {
@@ -52,18 +52,26 @@ func NewMint(iss string, alg Alg, privatePem []byte, lifetime time.Duration) (*M
 	}, nil
 }
 
-// SignedPass is a signed token with its expiration, send both to the web page so it can request a new one in time
-// SignedPass 是签好的令牌和到期时刻，两样都发给网页，让它在到期前换新的
+// SignedPass is a signed token with the things the web page needs next to it, send each of them to the web page
+// SignedPass 是签好的令牌，以及网页要配着用的几样东西，一起发给网页
 type SignedPass struct {
 	Token     string
-	ExpiresAt time.Time
+	ExpiresAt time.Time // Request a new pass ahead of this moment // 赶在这个时刻之前换一张新的
+	// The same value as Pass.UniqueID in the apps. It stays the same when the pass is renewed, and changes when the account does
+	// The web page compares it to distinguish the two, with no need to decode the token. It proves nothing, the app's backend must check the token
+	//
+	// 跟应用那边的 Pass.UniqueID 是同一个值。换新通行证时不变，换了账号才变
+	// 网页拿它比较就分得清这两种情况，不用拆开令牌。它不能当作身份证明，令牌仍要由应用的后端核验
+	UniqueID string
 }
 
 // Sign issues a pass that says the account is visiting the app named aud
 // Sign it on the backend once the account has signed in, and take the account from the session, not from the request
+// Check on each request that the account has not been blocked: refusing to sign the next pass is how a blocked account is kept out
 //
 // Sign 签发一张通行证，说明这个账号要访问名为 aud 的应用
 // 在账号登录以后由服务端签发，账号取自登录会话，不取自请求参数
+// 每次签发前都核对账号还能不能用：停用的账号，靠不再签发下一张来挡住
 func (m *Mint) Sign(aud string, account Account) (*SignedPass, error) {
 	if strings.TrimSpace(aud) == "" {
 		return nil, errors.New("aud is blank")
@@ -89,9 +97,15 @@ func (m *Mint) Sign(aud string, account Account) (*SignedPass, error) {
 	if err != nil {
 		return nil, errors.WithMessage(err, "sign pass is wrong")
 	}
+	pass := &Pass{
+		Iss:       m.iss,
+		Account:   account,
+		ExpiresAt: expiresAt.Time,
+	}
 	return &SignedPass{
 		Token:     token,
-		ExpiresAt: expiresAt.Time,
+		ExpiresAt: pass.ExpiresAt,
+		UniqueID:  pass.UniqueID(),
 	}, nil
 }
 

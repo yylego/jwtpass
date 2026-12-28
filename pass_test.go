@@ -9,7 +9,7 @@ import (
 )
 
 // Apps keep this ID in the database, so the exact outcome must be identical across versions
-// 应用会把这个标识存进数据库，所以各版本算出来的结果必须一直不变
+// 这个标识会存进应用的数据库，所以各版本算出来的结果必须一直不变
 func TestPass_UniqueID(t *testing.T) {
 	pass1 := &jwtpass.Pass{
 		Iss: "site-a",

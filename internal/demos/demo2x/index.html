@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>jwtpass demo</title>
+  <button id="greet">Greet</button>
+  <pre id="output"></pre>
+  <script type="module">
+    import { createPassStore } from "./pass.js";
+
+    const store = createPassStore("/site/pass", () => location.reload());
+    const output = document.querySelector("#output");
+
+    document.querySelector("#greet").onclick = async () => {
+      try {
+        const resp = await store.send("/app/greet");
+        output.textContent = `${resp.status} ${await resp.text()}`;
+      } catch (cause) {
+        output.textContent = `${cause}`;
+      }
+    };
+  </script>
+</html>
